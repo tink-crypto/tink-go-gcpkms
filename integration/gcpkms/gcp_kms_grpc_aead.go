@@ -19,9 +19,9 @@ import (
 	"fmt"
 	"strings"
 
+	"cloud.google.com/go/kms/apiv1"
 	kmspb "cloud.google.com/go/kms/apiv1/kmspb"
 	wrapperspb "google.golang.org/protobuf/types/known/wrapperspb"
-	"cloud.google.com/go/kms/apiv1"
 
 	"github.com/tink-crypto/tink-go/v2/tink"
 )
@@ -64,7 +64,14 @@ func (a *grpcAEAD) EncryptWithContext(ctx context.Context, plaintext, associated
 	if !resp.VerifiedAdditionalAuthenticatedDataCrc32C {
 		return nil, fmt.Errorf("KMS request for %q is missing the checksum field additional_authenticated_data_crc32c, and other information may be missing from the response. Please retry a limited number of times in case the error is transient", a.keyURI)
 	}
-	if !strings.HasPrefix(resp.GetName(), a.keyURI) {
+	responseName := resp.GetName()
+	versionPrefix := a.keyURI + "/cryptoKeyVersions/"
+	matchesKey := responseName == a.keyURI
+	if !matchesKey && !strings.Contains(a.keyURI, "/cryptoKeyVersions/") && strings.HasPrefix(responseName, versionPrefix) {
+		version := strings.TrimPrefix(responseName, versionPrefix)
+		matchesKey = version != "" && !strings.Contains(version, "/")
+	}
+	if !matchesKey {
 		return nil, fmt.Errorf("the requested key name %q does not match the key name in the KMS response %q", a.keyURI, resp.GetName())
 	}
 	if resp.CiphertextCrc32C.GetValue() != computeChecksum(resp.Ciphertext) {
