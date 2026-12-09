@@ -24,13 +24,13 @@ import (
 	"testing"
 
 	// Placeholder for internal grpc import.
-	kmspb "cloud.google.com/go/kms/apiv1/kmspb"
-	wrapperspb "google.golang.org/protobuf/types/known/wrapperspb"
 	"cloud.google.com/go/kms/apiv1"
+	kmspb "cloud.google.com/go/kms/apiv1/kmspb"
 	"google.golang.org/api/option"
-	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/test/bufconn"
+	wrapperspb "google.golang.org/protobuf/types/known/wrapperspb"
 )
 
 // mockKMSService is a mock implementation of the KeyManagementServiceServer.
@@ -245,6 +245,58 @@ func TestGRPCEncrypt_Success(t *testing.T) {
 	}
 	if !bytes.Equal(gotCiphertext, ciphertext) {
 		t.Errorf("Returned ciphertext: %q, want: %q", gotCiphertext, ciphertext)
+	}
+}
+
+func TestGRPCEncrypt_FailsWithDifferentKeyVersionThatSharesPrefix(t *testing.T) {
+	keyName := "projects/P1/locations/L1/keyRings/R1/cryptoKeys/K1/cryptoKeyVersions/1"
+	otherKeyName := "projects/P1/locations/L1/keyRings/R1/cryptoKeys/K1/cryptoKeyVersions/10"
+	ciphertext := []byte("ciphertext")
+	ciphertextCrc32c := int64(crc32.Checksum(ciphertext, crc32.MakeTable(crc32.Castagnoli)))
+
+	client := initializeGRPCClientWithResponse(t, &kmspb.EncryptResponse{
+		Name:                    otherKeyName,
+		Ciphertext:              ciphertext,
+		CiphertextCrc32C:        wrapperspb.Int64(ciphertextCrc32c),
+		VerifiedPlaintextCrc32C: true,
+		VerifiedAdditionalAuthenticatedDataCrc32C: true,
+	}, nil)
+
+	aead := newGRPCAEAD(keyName, client)
+	if _, err := aead.EncryptWithContext(t.Context(), []byte("plaintext"), []byte("additional data")); err == nil {
+		t.Fatal("a.Encrypt accepted a response for a different key version")
+	}
+}
+
+func TestGRPCEncrypt_AcceptsPrimaryVersionForCryptoKey(t *testing.T) {
+	keyName := "projects/P1/locations/L1/keyRings/R1/cryptoKeys/K1"
+	responseName := keyName + "/cryptoKeyVersions/10"
+	ciphertext := []byte("ciphertext")
+	ciphertextCrc32c := int64(crc32.Checksum(ciphertext, crc32.MakeTable(crc32.Castagnoli)))
+	client := initializeGRPCClientWithResponse(t, &kmspb.EncryptResponse{
+		Name: responseName, Ciphertext: ciphertext,
+		CiphertextCrc32C:        wrapperspb.Int64(ciphertextCrc32c),
+		VerifiedPlaintextCrc32C: true, VerifiedAdditionalAuthenticatedDataCrc32C: true,
+	}, nil)
+	aead := newGRPCAEAD(keyName, client)
+	if _, err := aead.EncryptWithContext(t.Context(), []byte("plaintext"), []byte("additional data")); err != nil {
+		t.Fatalf("primary version response rejected: %v", err)
+	}
+}
+
+func TestGRPCEncrypt_RejectsOtherCryptoKeyWithSharedPrefix(t *testing.T) {
+	keyName := "projects/P1/locations/L1/keyRings/R1/cryptoKeys/K1"
+	responseName := "projects/P1/locations/L1/keyRings/R1/cryptoKeys/K10/cryptoKeyVersions/1"
+	ciphertext := []byte("ciphertext")
+	ciphertextCrc32c := int64(crc32.Checksum(ciphertext, crc32.MakeTable(crc32.Castagnoli)))
+	client := initializeGRPCClientWithResponse(t, &kmspb.EncryptResponse{
+		Name: responseName, Ciphertext: ciphertext,
+		CiphertextCrc32C:        wrapperspb.Int64(ciphertextCrc32c),
+		VerifiedPlaintextCrc32C: true, VerifiedAdditionalAuthenticatedDataCrc32C: true,
+	}, nil)
+	aead := newGRPCAEAD(keyName, client)
+	if _, err := aead.EncryptWithContext(t.Context(), []byte("plaintext"), []byte("additional data")); err == nil {
+		t.Fatal("a.Encrypt accepted a response for a different crypto key")
 	}
 }
 
