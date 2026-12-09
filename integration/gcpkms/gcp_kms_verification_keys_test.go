@@ -571,24 +571,27 @@ func TestNewPublicKeysetHandle_MultiKey(t *testing.T) {
 		assertVectorVerifies(t, verifier, vector)
 	}
 
-	info := handle.KeysetInfo()
-	if got, want := len(info.GetKeyInfo()), len(keys); got != want {
-		t.Fatalf("len(KeysetInfo().KeyInfo) = %d, want %d", got, want)
-	}
-	if got, want := info.GetPrimaryKeyId(), info.GetKeyInfo()[0].GetKeyId(); got != want {
-		t.Errorf("KeysetInfo().PrimaryKeyId = %d, want first key id %d", got, want)
+	if got, want := handle.Len(), len(keys); got != want {
+		t.Fatalf("handle.Len() = %d, want %d", got, want)
 	}
 	seenIDs := make(map[uint32]bool)
-	for i, keyInfo := range info.GetKeyInfo() {
-		if seenIDs[keyInfo.GetKeyId()] {
-			t.Errorf("key %d: id %d is not distinct", i, keyInfo.GetKeyId())
+	for i := 0; i < handle.Len(); i++ {
+		entry, err := handle.Entry(i)
+		if err != nil {
+			t.Fatalf("handle.Entry(%d) err = %v, want nil", i, err)
 		}
-		seenIDs[keyInfo.GetKeyId()] = true
-		if got, want := keyInfo.GetStatus().String(), "ENABLED"; got != want {
+		if got, want := entry.IsPrimary(), i == 0; got != want {
+			t.Errorf("key %d: IsPrimary() = %v, want %v", i, got, want)
+		}
+		if seenIDs[entry.KeyID()] {
+			t.Errorf("key %d: id %d is not distinct", i, entry.KeyID())
+		}
+		seenIDs[entry.KeyID()] = true
+		if got, want := entry.KeyStatus(), keyset.Enabled; got != want {
 			t.Errorf("key %d: status = %v, want %v", i, got, want)
 		}
-		if got, want := keyInfo.GetOutputPrefixType().String(), "RAW"; got != want {
-			t.Errorf("key %d: output prefix type = %v, want %v", i, got, want)
+		if _, hasIDRequirement := entry.Key().IDRequirement(); hasIDRequirement {
+			t.Errorf("key %d: has ID requirement, want none (RAW output prefix)", i)
 		}
 	}
 }
